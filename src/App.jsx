@@ -70,7 +70,7 @@ import {
 const BulkImport = lazy(() => import("./BulkImport.jsx"));
 const RecordEditor = lazy(() => import("./RecordEditor.jsx"));
 const AssetMap = lazy(() => import("./AssetMap.jsx"));
-const PAGE_SIZE = 250;
+const PAGE_SIZE = 1000;
 const blank = {
   name: "",
   address: "",

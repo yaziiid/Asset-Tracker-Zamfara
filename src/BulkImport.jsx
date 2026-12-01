@@ -14,6 +14,13 @@ import {
 } from "./bulk-domain.mjs";
 import { existingProductIds, importRecord } from "./record-store.js";
 import { lookupLocations } from "./location-client.js";
+import {
+  draftKey,
+  restorableDraft,
+  readDraft,
+  saveDraft,
+  deleteDraft,
+} from "./import-progress.mjs";
 
 function readExcel(file) {
   return new Promise((resolve, reject) => {
@@ -61,22 +68,107 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
     [error, setError] = useState(""),
     [status, setStatus] = useState(""),
     [fileName, setFileName] = useState(""),
-    [confirmed, setConfirmed] = useState(false);
+    [confirmed, setConfirmed] = useState(false),
+    [restoring, setRestoring] = useState(true),
+    [draftSaved, setDraftSaved] = useState(false),
+    [draftError, setDraftError] = useState("");
   const rowsRef = useRef(rows),
     control = useRef(null),
     input = useRef(null),
     importId = useRef(crypto.randomUUID());
   rowsRef.current = rows;
+  const progressKey = draftKey(
+    import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    user.uid,
+  );
   useEffect(() => {
-    onBusyChange(Boolean(busy));
+    let cancelled = false;
+    readDraft(progressKey)
+      .then(async (saved) => {
+        if (cancelled) return;
+        const draft = restorableDraft(saved, user.uid);
+        if (draft) {
+          importId.current = draft.importId;
+          setRows(draft.rows);
+          setFileName(draft.fileName);
+          setStatus(
+            "Saved upload restored. Completed rows are kept; review and confirm before continuing.",
+          );
+        } else if (saved) await deleteDraft(progressKey);
+      })
+      .catch((e) => {
+        if (!cancelled) setDraftError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setRestoring(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [progressKey, user.uid]);
+  useEffect(() => {
+    if (restoring || !rows.length) return;
+    let cancelled = false;
+    setDraftSaved(false);
+    const timer = setTimeout(() => {
+      const persist = saveDraft(progressKey, {
+        version: 1,
+        userId: user.uid,
+        fileName,
+        importId: importId.current,
+        rows,
+        savedAt: Date.now(),
+      });
+      persist
+        .then(() => {
+          if (!cancelled) {
+            setDraftSaved(true);
+            setDraftError("");
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) setDraftError(e.message);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [rows, fileName, restoring, progressKey, user.uid]);
+  async function discardDraft() {
+    if (
+      !window.confirm(
+        "Discard this upload and its saved preview? Records already imported will remain in the database.",
+      )
+    )
+      return;
+    try {
+      await deleteDraft(progressKey);
+      setRows([]);
+      setFileName("");
+      setConfirmed(false);
+      setError("");
+      setDraftError("");
+      importId.current = crypto.randomUUID();
+      setStatus(
+        "Upload draft discarded. Imported database records are unchanged.",
+      );
+    } catch (e) {
+      setDraftError(e.message);
+    }
+  }
+
+  useEffect(() => {
+    onBusyChange(Boolean(busy) || restoring);
     return () => onBusyChange(false);
-  }, [busy, onBusyChange]);
+  }, [busy, restoring, onBusyChange]);
   useEffect(() => () => control.current?.abort(), []);
   useEffect(() => {
     const warn = (event) => {
       if (
         busy ||
-        rows.some((r) => !["imported", "skipped"].includes(r.status))
+        (!draftSaved &&
+          rows.some((r) => !["imported", "skipped"].includes(r.status)))
       ) {
         event.preventDefault();
         event.returnValue = "";
@@ -84,7 +176,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [busy, rows]);
+  }, [busy, rows, draftSaved]);
   function patch(rowNumber, changes) {
     setRows((old) =>
       old.map((row) => (row.row === rowNumber ? { ...row, ...changes } : row)),
@@ -96,10 +188,8 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
     if (!file) return;
     setBusy("read");
     setError("");
-    setStatus("");
-    setRows([]);
+    setStatus("Reading the Excel file and checking Product IDs…");
     setConfirmed(false);
-    setFileName(file.name);
     try {
       if (!/\.xlsx$/i.test(file.name))
         throw new Error(
@@ -108,7 +198,9 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
       if (file.size > MAX_IMPORT_BYTES)
         throw new Error("The file must be 2 MB or smaller.");
       const parsed = await readExcel(file);
-      const existing = await existingProductIds(parsed);
+      const existing = await existingProductIds(parsed, (checked) =>
+        setStatus(`Checking Product IDs: ${checked} of ${parsed.length}…`),
+      );
       parsed.forEach((row) => {
         if (existing.has(row.data.project)) {
           row.status = "invalid";
@@ -118,6 +210,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
         }
       });
       importId.current = crypto.randomUUID();
+      setFileName(file.name);
       setRows(parsed);
       setStatus(
         `${parsed.length} rows read. Check locations, then review before importing.`,
@@ -281,7 +374,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
             If supplied, both latitude and longitude are required.
           </li>
           <li>
-            Upload up to 200 stoves (.xlsx, maximum 2 MB). Address checks send
+            Upload up to 1,000 stoves (.xlsx, maximum 2 MB). Address checks send
             delivery addresses to Google. Review matches over 5 km apart and
             approximate results.
           </li>
@@ -299,12 +392,12 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
           type="file"
           accept=".xlsx"
           onChange={openFile}
-          disabled={Boolean(busy)}
+          disabled={Boolean(busy) || restoring}
         />
         <div className="button-row">
           <button
             className="primary"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || restoring}
             onClick={() => input.current.click()}
           >
             <Upload size={17} />
@@ -313,6 +406,32 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
           {fileName && <span className="import-filename">{fileName}</span>}
         </div>
       </div>
+      {restoring && (
+        <div className="notice" role="status">
+          Checking for a saved upload…
+        </div>
+      )}
+      {draftError && (
+        <div className="notice error" role="alert">
+          {draftError}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="draft-status">
+          <span role="status">
+            {draftSaved
+              ? "Progress saved in this browser. Resume within 7 days on this account."
+              : "Saving upload progress…"}
+          </span>
+          <button
+            className="text-button"
+            disabled={Boolean(busy) || restoring}
+            onClick={discardDraft}
+          >
+            Discard saved upload
+          </button>
+        </div>
+      )}
       {error && (
         <div className="notice error" role="alert">
           {error}
@@ -346,7 +465,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
             <button
               className="secondary small"
               onClick={report}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || restoring}
             >
               <Download size={16} />
               Download results
@@ -457,7 +576,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
                       ].includes(row.status) &&
                         Boolean(row.issues?.length) && (
                           <fieldset
-                            disabled={Boolean(busy)}
+                            disabled={Boolean(busy) || restoring}
                             className="location-resolution"
                           >
                             <legend>Choose location for row {row.row}</legend>
@@ -502,7 +621,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
                       {row.status === "invalid" && !row.errors.length && (
                         <button
                           className="text-button"
-                          disabled={Boolean(busy)}
+                          disabled={Boolean(busy) || restoring}
                           onClick={() => patch(row.row, { status: "pending" })}
                         >
                           Recheck address
@@ -511,7 +630,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
                       {!["imported", "skipped"].includes(row.status) && (
                         <button
                           className="text-button"
-                          disabled={Boolean(busy)}
+                          disabled={Boolean(busy) || restoring}
                           onClick={() =>
                             patch(row.row, {
                               previousStatus: row.status,
@@ -525,7 +644,7 @@ export default function BulkImport({ user, onImported, onBusyChange }) {
                       {row.status === "skipped" && (
                         <button
                           className="text-button"
-                          disabled={Boolean(busy)}
+                          disabled={Boolean(busy) || restoring}
                           onClick={() =>
                             patch(row.row, {
                               status: row.previousStatus || "pending",

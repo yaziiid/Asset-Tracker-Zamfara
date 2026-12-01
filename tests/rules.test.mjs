@@ -74,7 +74,7 @@ test("approved roles can read paginated register; only editors and admins create
           collection(db(role), "records"),
           orderBy("createdAt", "desc"),
           orderBy("__name__", "desc"),
-          limit(250),
+          limit(1000),
         ),
       ),
     );

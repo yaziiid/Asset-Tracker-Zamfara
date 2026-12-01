@@ -7,7 +7,7 @@ export const IMPORT_HEADERS = [
   "Latitude",
   "Longitude",
 ];
-export const MAX_IMPORT_ROWS = 200;
+export const MAX_IMPORT_ROWS = 1000;
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 export const LOCATION_DISTANCE_KM = 5;
 const fields = [

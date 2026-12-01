@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import ExcelJS from "exceljs";
 import { parseWorkbook, checkXlsxArchive } from "../src/bulk-workbook.mjs";
+import {
+  draftKey,
+  restorableDraft,
+  DRAFT_LIFETIME_MS,
+} from "../src/import-progress.mjs";
 import { lookupLocations } from "../src/location-client.js";
 import {
   IMPORT_HEADERS,
@@ -76,8 +81,8 @@ test("duplicate file IDs, wrong headers and oversized imports are rejected", () 
     /headings/,
   );
   assert.throws(
-    () => validateImportRows([IMPORT_HEADERS, ...Array(201).fill(values)]),
-    /200/,
+    () => validateImportRows([IMPORT_HEADERS, ...Array(1001).fill(values)]),
+    /1000/,
   );
 });
 test("precise, approximate, missing and distant locations have distinct review outcomes", () => {
@@ -190,4 +195,60 @@ test("single-row bulk checks keep admin batching and lookup failures remain revi
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("a full 1,000-row upload preserves all IDs and rejects row 1,001", async () => {
+  const matrix = [
+    IMPORT_HEADERS,
+    ...Array.from({ length: 1000 }, (_, i) => [
+      String(i).padStart(9, "0"),
+      ...values.slice(1),
+    ]),
+  ];
+  const prepared = validateImportRows(matrix);
+  assert.equal(prepared.length, 1000);
+  assert.equal(prepared[999].data.project, "000000999");
+  assert.ok(prepared.every((r) => !r.errors.length));
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet("Records");
+  matrix.forEach((r) => sheet.addRow(r));
+  const buffer = await wb.xlsx.writeBuffer();
+  const parsed = await parseWorkbook(
+    buffer.buffer.slice(
+      buffer.byteOffset,
+      buffer.byteOffset + buffer.byteLength,
+    ),
+  );
+  assert.equal(parsed.length, 1000);
+  assert.ok(parsed.every((r) => !r.errors.length));
+  assert.throws(
+    () => validateImportRows([...matrix, ["another-id", ...values.slice(1)]]),
+    /1000/,
+  );
+});
+test("saved progress is scoped to account/project and retains the idempotent import identity", () => {
+  const now = Date.now(),
+    rows = validateImportRows([IMPORT_HEADERS, values]);
+  rows[0].status = "imported";
+  const draft = {
+    version: 1,
+    userId: "admin-a",
+    importId: "abcdefghijklmnopqrst",
+    fileName: "stoves.xlsx",
+    rows,
+    savedAt: now,
+  };
+  assert.notEqual(draftKey("p", "admin-a"), draftKey("p", "admin-b"));
+  assert.notEqual(draftKey("p", "admin-a"), draftKey("q", "admin-a"));
+  assert.equal(restorableDraft(draft, "admin-a", now).importId, draft.importId);
+  assert.equal(
+    restorableDraft(draft, "admin-a", now).rows[0].status,
+    "imported",
+  );
+  assert.equal(restorableDraft(draft, "admin-b", now), null);
+  assert.equal(
+    restorableDraft(draft, "admin-a", now + DRAFT_LIFETIME_MS + 1),
+    null,
+  );
+  assert.equal(restorableDraft({ ...draft, version: 2 }, "admin-a", now), null);
 });

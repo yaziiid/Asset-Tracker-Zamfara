@@ -35,7 +35,7 @@ export function checkXlsxArchive(buffer) {
     size += view.getUint32(cursor + 24, true);
     if (size > 20 * 1024 * 1024)
       throw new Error(
-        "The expanded workbook is too large. Use a fresh template with up to 200 stoves.",
+        "The expanded workbook is too large. Use a fresh template with up to 1,000 stoves.",
       );
     cursor +=
       46 +
@@ -56,7 +56,7 @@ export async function parseWorkbook(buffer) {
     );
   if (sheet.rowCount > 5000 || sheet.columnCount > 7)
     throw new Error(
-      "Keep the seven template columns and at most 200 completed rows.",
+      "Keep the seven template columns and at most 1,000 completed rows.",
     );
   const matrix = [];
   const cellErrors = new Map();

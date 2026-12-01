@@ -19,7 +19,7 @@ export const editableFields = [
 export const editableData = (record) =>
   Object.fromEntries(editableFields.map((key) => [key, record[key]]));
 
-export async function existingProductIds(rows) {
+export async function existingProductIds(rows, onProgress = () => {}) {
   const found = new Set();
   for (let offset = 0; offset < rows.length; offset += 10) {
     await Promise.all(
@@ -35,6 +35,7 @@ export async function existingProductIds(rows) {
           found.add(row.data.project);
       }),
     );
+    onProgress(Math.min(offset + 10, rows.length));
   }
   return found;
 }
