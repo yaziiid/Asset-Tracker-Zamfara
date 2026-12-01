@@ -16,7 +16,7 @@ A Netlify frontend backed by Firebase Authentication and Cloud Firestore Standar
 
 ## Local development
 
-Use Node.js 22 LTS (22.12+) and npm. Run `npm ci`, copy `.env.example` to `.env`, fill in your Firebase web config, and run `npm run dev`.
+Use Node.js 24 LTS (24.12+) and npm 11.19.0. Run `npm ci`, copy `.env.example` to `.env`, fill in your Firebase web config, and run `npm run dev`.
 
 `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and `VITE_FIREBASE_APP_ID` are public web configuration. `VITE_GOOGLE_MAPS_API_KEY` is the separate browser map key; restrict it to the site hostname and Maps JavaScript API. The map defaults to satellite imagery with a street-layer switch. Never put a service-account private key, database password or Google server key in a `VITE_` variable. No Admin SDK credentials are needed by the deployed website.
 
@@ -35,7 +35,7 @@ Accounts are now identified by email. Existing MySQL usernames/passwords are not
 ## Netlify deployment
 
 - Import this repository and select the migration branch (or main after merge).
-- Build command: `npm run build`; publish directory: `dist`; Functions directory: `netlify/functions`; Node: 22.
+- Build command: `npm run build`; publish directory: `dist`; Functions directory: `netlify/functions`; Node: 24; npm: 11.19.0.
 - Set the four `VITE_FIREBASE_*` variables above for builds **and Functions**, and `VITE_GOOGLE_MAPS_API_KEY` for builds. Build fails if any public configuration is absent.
 - Set `GOOGLE_GEOCODING_API_KEY` for Functions, enable the Google Geocoding API, restrict this separate server key to that API and configure quotas. A website/referrer-restricted browser key cannot be used for server-side geocoding. The key is never sent to the browser. Without this key, Find coordinates reports its unavailability and users enter coordinates manually.
 - Deploy, then verify sign-in, access checks, registration, map selection and CSV export on the live hostname. Netlify deploy previews use the same backend if given production configuration; use a separate Firebase project for isolated testing.
