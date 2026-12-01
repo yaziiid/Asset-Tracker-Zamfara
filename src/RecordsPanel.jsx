@@ -14,6 +14,8 @@ import RecordFilters from "./RecordFilters.jsx";
 import { validMapPoints } from "./ui-preferences.mjs";
 export default function RecordsPanel({
   records,
+  totalRecords,
+  totalError,
   filtered,
   more,
   loading,
@@ -78,15 +80,10 @@ export default function RecordsPanel({
             STOVES REGISTERED
             <Package size={18} />
           </div>
-          <strong>
-            {records.length.toLocaleString()}
-            {more ? "+" : ""}
+          <strong aria-label="Total registered stoves" aria-live="polite">
+            {totalRecords == null ? "—" : totalRecords.toLocaleString()}
           </strong>
-          <span>
-            {more
-              ? "Loaded records · more available"
-              : "Individual stove records"}
-          </span>
+          <span>All registered stoves</span>
         </article>
         <article>
           <div className="stat-label">
@@ -105,6 +102,11 @@ export default function RecordsPanel({
           <span>Records with coordinates</span>
         </article>
       </div>
+      {totalError && (
+        <div className="notice error" role="alert">
+          {totalError}
+        </div>
+      )}
       {error && (
         <div className="notice error" role="alert">
           {error}

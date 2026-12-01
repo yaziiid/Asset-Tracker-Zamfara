@@ -89,3 +89,8 @@ A private snapshot of existing records was taken before writes. Create-only REST
 The public Excel workflow now allows 1,000 rows and the template has 1,000 entry rows. The initial records query also loads up to 1,000 so this migration is visible together. Upload drafts persist in account/project-scoped IndexedDB for seven days, retaining the same import ID, location choices and imported-row states across reloads. Restoration does not submit automatically. Discarding a draft deletes only local progress. Storage failures are visible; the unsaved-work warning remains when necessary.
 
 Validation: 31 application/API/workbook/progress tests and 14 Firestore tests pass (45 total), including a 1,000-row XLSX parse, rejection of row 1,001, stored-progress round trips, account/project isolation and expiry. Build and dependency audit pass. Browser permission for uploading the synthetic local test file was declined, so that action was not retried through another browser route; automated parser/storage tests were used. No Firestore security rules were changed for this update.
+
+
+## Overall stove total
+
+Records now obtains the registered-stove total using an unfiltered server aggregation, separately from the bounded record-list query. It never substitutes the loaded row count for the database total, including when the aggregation fails. Search, region filtering and table pagination do not change this metric. The emulator test verifies three records are counted despite a one-record list page, permits approved roles and denies anonymous/unapproved aggregation. Validation now totals 31 application/API/workbook/progress tests plus 15 rules/query tests (46 total).

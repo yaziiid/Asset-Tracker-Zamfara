@@ -10,6 +10,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   collection,
   query,
   orderBy,
@@ -199,6 +200,31 @@ test("new stove registrations cannot group multiple stoves behind one Product ID
       assetCount: 2,
     }),
   );
+});
+
+test("the overall stove count covers records beyond a table query and remains private", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    for (const id of ["count-one", "count-two"])
+      await setDoc(doc(ctx.firestore(), "records", id), {
+        name: "Count fixture",
+        createdAt: new Date(),
+      });
+  });
+  for (const role of ["admin", "editor", "viewer"]) {
+    const collectionRef = collection(db(role), "records");
+    const page = await getDocs(query(collectionRef, limit(1)));
+    const overall = await getCountFromServer(collectionRef);
+    if (page.size !== 1 || overall.data().count !== 3)
+      throw new Error(
+        "Overall count must include every record beyond the one-row page.",
+      );
+  }
+  await assertFails(
+    getCountFromServer(
+      collection(env.unauthenticatedContext().firestore(), "records"),
+    ),
+  );
+  await assertFails(getCountFromServer(collection(db("outsider"), "records")));
 });
 
 const editable = (r) =>

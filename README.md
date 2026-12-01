@@ -8,7 +8,7 @@ A Netlify frontend backed by Firebase Authentication and Cloud Firestore Standar
 - Administrator-approved team access: viewer, editor and administrator.
 - Individual Save80 stove registration, optional phone, string Product IDs, recipient households and validated coordinates. Date values are blank in Records and its CSV export; the actual registration date and server timestamp remain in Firestore.
 - Full-height Google satellite/street map, text/state filters, sorting, stable record selection, paginated Records and CSV export with formula injection protection.
-- 1,000-record database pages, 25-row table pages and explicit load-more. Search, totals, map and export cover the loaded records; load older records to include them.
+- 1,000-record database pages, 25-row table pages and explicit load-more. Search, regional/map details and export cover loaded records; load older records to include them. The Stoves registered total is counted across the entire database.
 - Optional authenticated, rate-limited Netlify geocoding function; manual coordinates work without Google API billing.
 - Editors and administrators can correct household/contact/location fields from Records or the selected map record. Product IDs and original registration metadata stay fixed; each correction saves an immutable before/after revision in one transaction. Deletes remain denied.
 
@@ -103,3 +103,6 @@ The workbook and validator accept up to 1,000 stoves (2 MB). The first database 
 Upload progress is stored locally for seven days, scoped to project and administrator account. A resumed upload keeps the original import ID, preventing a lost-response retry from creating a duplicate record. Location checks run in small, rate-limited groups. Restoring a draft never automatically writes records; the administrator reviews and confirms the remaining rows. A discarded local draft leaves imported database records intact.
 
 The pre-update UI is preserved on `backup/save80-before-1000-uploads-2026-12-01` at commit `aec5d8ca413cf096831ffb82014ff4c522a673d3`. Source/UI rollback is separate from historical-data reconciliation.
+
+
+The **Stoves registered** metric uses an unfiltered Firestore server aggregation over the whole records collection. It is independent of the 25-row table page, loaded database pages and search/region filters. Refresh, registration and completed imports refresh the total. If the count request fails, the app shows an unavailable total and a retry message instead of substituting a page count.

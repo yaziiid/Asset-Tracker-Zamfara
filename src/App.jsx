@@ -46,6 +46,7 @@ import {
   collection,
   doc,
   getDocs,
+  getCountFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -725,6 +726,8 @@ function AccessManager({ user }) {
 function Workspace({ user, role }) {
   const [page, setPage] = useState("map"),
     [records, setRecords] = useState([]),
+    [totalRecords, setTotalRecords] = useState(null),
+    [totalError, setTotalError] = useState(""),
     [cursor, setCursor] = useState(null),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(true),
@@ -763,9 +766,23 @@ function Workspace({ user, role }) {
         orderBy("__name__", "desc"),
       ];
       if (after) constraints.push(startAfter(after));
-      const result = await getDocs(
-        query(collection(db, "records"), ...constraints, limit(PAGE_SIZE)),
-      );
+      const [recordsResult, countResult] = await Promise.allSettled([
+        getDocs(
+          query(collection(db, "records"), ...constraints, limit(PAGE_SIZE)),
+        ),
+        getCountFromServer(collection(db, "records")),
+      ]);
+      if (countResult.status === "fulfilled") {
+        setTotalRecords(countResult.value.data().count);
+        setTotalError("");
+      } else {
+        setTotalRecords(null);
+        setTotalError(
+          "The overall stove total could not be loaded. Refresh to try again.",
+        );
+      }
+      if (recordsResult.status === "rejected") throw recordsResult.reason;
+      const result = recordsResult.value;
       const rows = result.docs.map((d) => ({ ...d.data(), id: d.id }));
       setRecords((old) =>
         after
@@ -969,6 +986,8 @@ function Workspace({ user, role }) {
             <RecordsPanel
               {...{
                 records,
+                totalRecords,
+                totalError,
                 filtered,
                 more,
                 loading,
