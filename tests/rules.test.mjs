@@ -18,6 +18,7 @@ import {
   updateDoc,
   deleteDoc,
   serverTimestamp,
+  writeBatch,
 } from "firebase/firestore";
 let env;
 before(async () => {
@@ -198,4 +199,193 @@ test("new stove registrations cannot group multiple stoves behind one Product ID
       assetCount: 2,
     }),
   );
+});
+
+const editable = (r) =>
+  Object.fromEntries(
+    ["name", "address", "phone", "state", "latitude", "longitude"].map(
+      (key) => [key, r[key]],
+    ),
+  );
+async function seedEditable() {
+  await setDoc(doc(db("editor"), "records", productKey), record("editor"));
+  return (await getDoc(doc(db("editor"), "records", productKey))).data();
+}
+function changeBatch(store, before, changes = {}, auditChanges = {}) {
+  const reference = doc(store, "records", productKey),
+    auditId = "abcdefghijklmnopqrst";
+  const after = {
+    ...before,
+    name: "Corrected recipient",
+    ...changes,
+    revision: (before.revision || 0) + 1,
+    latestRevision: auditId,
+    updatedBy: "editor",
+    updatedAt: serverTimestamp(),
+  };
+  const batch = writeBatch(store);
+  batch.set(reference, after);
+  batch.set(doc(reference, "revisions", auditId), {
+    before: editable(before),
+    after: editable(after),
+    revision: after.revision,
+    actor: "editor",
+    at: serverTimestamp(),
+    ...auditChanges,
+  });
+  return batch;
+}
+test("audited editor correction preserves identity, registration date and creation metadata", async () => {
+  const before = await seedEditable();
+  await assertSucceeds(changeBatch(db("editor"), before).commit());
+  const after = (await getDoc(doc(db("editor"), "records", productKey))).data();
+  if (
+    after.date !== before.date ||
+    !after.createdAt.isEqual(before.createdAt) ||
+    after.createdBy !== before.createdBy
+  )
+    throw new Error("Creation metadata changed");
+  await assertSucceeds(
+    getDocs(collection(db("viewer"), "records", productKey, "revisions")),
+  );
+  await assertFails(
+    updateDoc(
+      doc(
+        db("editor"),
+        "records",
+        productKey,
+        "revisions",
+        "abcdefghijklmnopqrst",
+      ),
+      { actor: "admin" },
+    ),
+  );
+  await assertFails(
+    deleteDoc(
+      doc(
+        db("admin"),
+        "records",
+        productKey,
+        "revisions",
+        "abcdefghijklmnopqrst",
+      ),
+    ),
+  );
+});
+test("edits reject missing audits, stale versions and forged before/after history", async () => {
+  const before = await seedEditable();
+  await assertFails(
+    updateDoc(doc(db("editor"), "records", productKey), { name: "No history" }),
+  );
+  await assertFails(
+    changeBatch(
+      db("editor"),
+      before,
+      {},
+      { before: { ...editable(before), name: "Forged" } },
+    ).commit(),
+  );
+  await assertFails(
+    changeBatch(
+      db("editor"),
+      before,
+      {},
+      { after: { ...editable(before), name: "Fake after" } },
+    ).commit(),
+  );
+  await assertFails(
+    changeBatch(db("editor"), before, {}, { actor: "admin" }).commit(),
+  );
+  await assertFails(
+    changeBatch(
+      db("editor"),
+      before,
+      {},
+      { at: new Date("2020-01-01") },
+    ).commit(),
+  );
+  await assertSucceeds(changeBatch(db("editor"), before).commit());
+  await assertFails(changeBatch(db("editor"), before).commit());
+});
+test("updates validate schema and protect identity and original metadata", async () => {
+  const before = await seedEditable();
+  for (const changes of [
+    { project: "Another ID" },
+    { date: "2026-12-01" },
+    { createdBy: "admin" },
+    { createdAt: new Date("2020-01-01") },
+    { assetCount: 2 },
+    { latitude: 91 },
+    { longitude: -181 },
+    { address: "" },
+    { name: "x".repeat(10000) },
+    { phone: 4 },
+    { state: null },
+    { extra: true },
+  ])
+    await assertFails(changeBatch(db("editor"), before, changes).commit());
+  const missing = { ...before };
+  delete missing.address;
+  await assertFails(setDoc(doc(db("editor"), "records", productKey), missing));
+});
+test("viewers, outsiders and unverified users cannot edit or create orphaned audit entries", async () => {
+  const before = await seedEditable();
+  for (const store of [
+    db("viewer"),
+    db("outsider"),
+    db("editor", false),
+    env.unauthenticatedContext().firestore(),
+  ])
+    await assertFails(changeBatch(store, before).commit());
+  await assertFails(
+    setDoc(
+      doc(
+        db("editor"),
+        "records",
+        productKey,
+        "revisions",
+        "abcdefghijklmnopqrst",
+      ),
+      {
+        before: editable(before),
+        after: editable(before),
+        revision: 1,
+        actor: "editor",
+        at: serverTimestamp(),
+      },
+    ),
+  );
+});
+test("Excel provenance requires an administrator and a nonempty phone; duplicates cannot overwrite", async () => {
+  const imported = {
+    ...record("admin"),
+    phone: "+2340000000000",
+    source: "excel",
+    importId: "12345678901234567890",
+    importNote: "",
+    locationSource: "geocoded",
+  };
+  await assertFails(
+    setDoc(doc(db("editor"), "records", productKey), {
+      ...imported,
+      createdBy: "editor",
+    }),
+  );
+  for (const changes of [
+    { phone: "" },
+    { importId: "short" },
+    { source: "other" },
+    { importNote: "x".repeat(301) },
+    { locationSource: "unknown" },
+  ])
+    await assertFails(
+      setDoc(doc(db("admin"), "records", productKey), {
+        ...imported,
+        ...changes,
+      }),
+    );
+  await assertSucceeds(
+    setDoc(doc(db("admin"), "records", productKey), imported),
+  );
+  await assertFails(setDoc(doc(db("admin"), "records", productKey), imported));
 });

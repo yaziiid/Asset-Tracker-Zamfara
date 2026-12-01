@@ -26,6 +26,8 @@ import {
   Moon,
   Sun,
   X,
+  Upload,
+  Pencil,
 } from "lucide-react";
 import {
   browserLocalPersistence,
@@ -65,6 +67,8 @@ import {
   recordsToCsv,
   productDocumentId,
 } from "./domain.mjs";
+const BulkImport = lazy(() => import("./BulkImport.jsx"));
+const RecordEditor = lazy(() => import("./RecordEditor.jsx"));
 const AssetMap = lazy(() => import("./AssetMap.jsx"));
 const PAGE_SIZE = 250;
 const blank = {
@@ -703,7 +707,7 @@ function AccessManager({ user }) {
           <select value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="viewer">Viewer — view and export records</option>
             <option value="editor">
-              Editor — also register stove deliveries
+              Editor — also register and edit stove deliveries
             </option>
             <option value="admin">
               Administrator — also manage team access
@@ -746,6 +750,9 @@ function Workspace({ user, role }) {
         ? "dark"
         : "light",
     );
+  const [editing, setEditing] = useState(null),
+    [importBusy, setImportBusy] = useState(false),
+    [importVisited, setImportVisited] = useState(false);
   const canWrite = ["editor", "admin"].includes(role);
   const load = useCallback(async (after = null) => {
     setLoading(true);
@@ -800,6 +807,8 @@ function Workspace({ user, role }) {
   const select = useCallback((id) => setSelected(id), []);
   const closeNavigation = useCallback(() => setMobileOpen(false), []);
   const navigate = (id) => {
+    if (importBusy) return;
+    if (id === "import") setImportVisited(true);
     setPage(id);
     setMobileOpen(false);
   };
@@ -808,6 +817,7 @@ function Workspace({ user, role }) {
     ["map", MapPinned, "Map"],
     ["records", ClipboardList, "Records"],
     ...(canWrite ? [["register", Plus, "Register stove"]] : []),
+    ...(role === "admin" ? [["import", Upload, "Bulk upload"]] : []),
     ["programme", BookOpen, "About Save80"],
     ...(role === "admin" ? [["team", Users, "Team access"]] : []),
   ];
@@ -928,6 +938,15 @@ function Workspace({ user, role }) {
                   <span>
                     {active.state} · {active.latitude}, {active.longitude}
                   </span>
+                  {canWrite && (
+                    <button
+                      className="secondary small map-edit"
+                      onClick={() => setEditing(active)}
+                    >
+                      <Pencil size={15} />
+                      Edit record
+                    </button>
+                  )}
                 </aside>
               )}
               {(more || loading) && (
@@ -965,6 +984,9 @@ function Workspace({ user, role }) {
                 sort,
                 setSort,
               }}
+              isAdmin={role === "admin"}
+              onEdit={setEditing}
+              onImport={() => navigate("import")}
               onRegister={() => navigate("register")}
               onMap={(id) => {
                 setSearch("");
@@ -974,12 +996,46 @@ function Workspace({ user, role }) {
               }}
             />
           )}
+          {role === "admin" && importVisited && (
+            <div hidden={page !== "import"}>
+              {
+                <Suspense fallback={<p>Loading Excel upload…</p>}>
+                  <BulkImport
+                    user={user}
+                    onImported={load}
+                    onBusyChange={setImportBusy}
+                  />
+                </Suspense>
+              }
+            </div>
+          )}
           {page === "programme" && <ProgrammePage />}
           {page === "register" && canWrite && (
             <EnrolForm user={user} onSaved={() => load()} />
           )}
           {page === "team" && role === "admin" && <AccessManager user={user} />}
         </main>
+        {editing && canWrite && (
+          <Suspense
+            fallback={
+              <div className="notice" role="status">
+                Opening edit form…
+              </div>
+            }
+          >
+            <RecordEditor
+              key={editing.id}
+              record={editing}
+              user={user}
+              onClose={() => setEditing(null)}
+              onSaved={async (record) => {
+                setRecords((old) =>
+                  old.map((r) => (r.id === record.id ? record : r)),
+                );
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     </div>
   );

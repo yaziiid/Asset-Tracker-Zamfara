@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUpRight,
+  Pencil,
+  Upload,
   ClipboardList,
   Download,
   LoaderCircle,
@@ -21,6 +22,9 @@ export default function RecordsPanel({
   loadMore,
   canWrite,
   onRegister,
+  onEdit,
+  onImport,
+  isAdmin,
   onMap,
   exportCsv,
   search,
@@ -32,6 +36,13 @@ export default function RecordsPanel({
 }) {
   const [tablePage, setTablePage] = useState(0);
   useEffect(() => setTablePage(0), [search, state, sort]);
+  useEffect(
+    () =>
+      setTablePage((p) =>
+        Math.min(p, Math.max(0, Math.ceil(filtered.length / 25) - 1)),
+      ),
+    [filtered.length],
+  );
   const pageRecords = filtered.slice(tablePage * 25, tablePage * 25 + 25);
   const regions = new Set(
     records
@@ -42,26 +53,24 @@ export default function RecordsPanel({
       )
       .filter(Boolean),
   ).size;
-  const showOnMap = (record) => (
-    <button
-      className="icon-button"
-      title={`Show ${record.project} on map`}
-      aria-label={`Show ${record.project} on map`}
-      onClick={() => onMap(record.id)}
-    >
-      <ArrowUpRight size={18} />
-    </button>
-  );
   return (
     <section className="records-page">
       <div className="page-heading">
         <h1>Records</h1>
-        {canWrite && (
-          <button className="primary" onClick={onRegister}>
-            <Plus size={18} />
-            Register stove
-          </button>
-        )}
+        <div className="button-row">
+          {isAdmin && (
+            <button className="secondary" onClick={onImport}>
+              <Upload size={18} />
+              Bulk upload
+            </button>
+          )}
+          {canWrite && (
+            <button className="primary" onClick={onRegister}>
+              <Plus size={18} />
+              Register stove
+            </button>
+          )}
+        </div>
       </div>
       <div className="stats">
         <article>
@@ -132,73 +141,85 @@ export default function RecordsPanel({
           </div>
         ) : (
           <>
-            <div className="table-scroll desktop-records">
-              <table>
+            <p className="table-hint muted small-text">
+              Select a row to open its stove on the map. Scroll horizontally for
+              all columns.
+            </p>
+            <div
+              className="table-scroll records-table-scroll"
+              role="region"
+              aria-label="Stove records table"
+              tabIndex={0}
+            >
+              <table className={`records-table ${canWrite ? "has-edit" : ""}`}>
                 <thead>
                   <tr>
-                    <th>Product ID</th>
-                    <th>Recipient</th>
-                    <th>Location</th>
-                    <th>Model</th>
-                    <th>Date</th>
-                    <th>
-                      <span className="sr-only">Action</span>
-                    </th>
+                    {[
+                      "Product ID",
+                      "Recipient",
+                      "Phone",
+                      "Address",
+                      "State / region",
+                      "Latitude",
+                      "Longitude",
+                      "Model",
+                      "Date",
+                      ...(canWrite ? ["Edit"] : []),
+                    ].map((label) => (
+                      <th key={label} scope="col">
+                        {label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {pageRecords.map((r) => (
-                    <tr key={r.id}>
+                    <tr
+                      key={r.id}
+                      className="record-row"
+                      tabIndex={0}
+                      aria-label={`Open stove ${r.project} on map`}
+                      onClick={() => onMap(r.id)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.target === event.currentTarget &&
+                          ["Enter", " "].includes(event.key)
+                        ) {
+                          event.preventDefault();
+                          onMap(r.id);
+                        }
+                      }}
+                    >
                       <td>
                         <strong>{r.project}</strong>
-                        <small>{r.phone || "—"}</small>
                       </td>
                       <td>{r.name}</td>
-                      <td>
-                        {r.address}
-                        <small>
-                          {r.state} · {r.latitude}, {r.longitude}
-                        </small>
-                      </td>
+                      <td>{r.phone || "—"}</td>
+                      <td>{r.address}</td>
+                      <td>{r.state}</td>
+                      <td>{r.latitude}</td>
+                      <td>{r.longitude}</td>
                       <td>Save80</td>
                       <td aria-label="Date not displayed" />
-                      <td>{showOnMap(r)}</td>
+                      {canWrite && (
+                        <td>
+                          <button
+                            className="secondary small"
+                            aria-label={`Edit ${r.project}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEdit(r);
+                            }}
+                          >
+                            <Pencil size={15} />
+                            Edit
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-            <div className="mobile-records">
-              {pageRecords.map((r) => (
-                <article className="record-card" key={r.id}>
-                  <div className="record-card-heading">
-                    <strong>{r.project}</strong>
-                    {showOnMap(r)}
-                  </div>
-                  <h2>{r.name}</h2>
-                  <p>{r.address}</p>
-                  <dl>
-                    <div>
-                      <dt>State / region</dt>
-                      <dd>{r.state}</dd>
-                    </div>
-                    <div>
-                      <dt>Phone</dt>
-                      <dd>{r.phone || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Coordinates</dt>
-                      <dd>
-                        {r.latitude}, {r.longitude}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Date</dt>
-                      <dd aria-label="Date not displayed" />
-                    </div>
-                  </dl>
-                </article>
-              ))}
             </div>
             {!filtered.length && (
               <div className="empty">

@@ -17,7 +17,7 @@
 
 `members/UID`: one validated `role` field. Only a verified, bootstrapped administrator can grant/update another UID's role. Users cannot grant themselves access, change their own role or list memberships. Verified users may read their own membership status.
 
-`records/ID`: name, address, optional phone, project reference, state, coordinates, integer asset count, ISO date string, server creation timestamp and creator UID. Verified approved viewers can read; editors/admins can create valid records. Client updates/deletes are denied. Administrators may use trusted tools for corrections and legacy import.
+`records/ID`: name, address, optional phone, project reference, state, coordinates, integer asset count, ISO date string, server creation timestamp and creator UID. Verified approved viewers can read; editors/admins can create valid records. Editors/admins may correct editable fields with an atomic immutable revision. Product ID, date, createdAt and createdBy cannot change. Deletes are denied. Administrators may perform reviewed Excel imports; legacy import remains a trusted-tool operation.
 
 The shared project register is intentionally available to approved team members. It does not contain authentication passwords, tokens, private keys or user account profiles. Access approval should be limited to staff authorised to see project/client contact details.
 
@@ -65,3 +65,16 @@ The sidebar collapses on desktop and becomes a focus-trapped, dismissible drawer
 A website-restricted public Maps key and a separate server Geocoding key are configured in Netlify. The server key is never included in Vite configuration or tracked source. Geocoding remains guarded by verified Firebase editor/admin authorization. The source and Netlify deployment of the previous version were recorded before edits; this release does not alter Firestore rules or stored records.
 
 Google points-of-interest, transit labels and base-map icons are hidden in both light and dark styles, leaving only stove overlays as markers. The existing production record retains its original registration date and server timestamp after deployment.
+
+
+## Excel imports and audited corrections — 1 December 2026
+
+The current register is a column-based table on desktop and mobile. Row activation uses stable document IDs with keyboard support. Separate edit controls are available in the table and selected map record. Edits use an optimistic transaction, check the original revision and field snapshot, preserve identity/date/creation metadata and atomically create an immutable audit entry containing before/after values, actor and server time. Concurrent changes produce an explicit refresh-and-retry error.
+
+The admin-only XLSX workflow uses a bounded worker reader and a standard template. It validates required text, coordinates, exact Product IDs, formulas/complex cell types, workbook limits, duplicate file rows and existing database IDs. Address lookups expose provider precision/partial matches, compare supplied coordinates using great-circle distance and require an explicit location choice plus note for warnings. The 5 km review threshold is operational; approximate rural geocoding is never represented as surveyed accuracy. Imports do not overwrite records and have explicit per-row status and restart behavior.
+
+Validation: 27 application/API/workbook tests and 14 Firestore emulator tests passed. The rules test matrix rejects missing/forged audits, stale versions, viewer/unverified/outsider writes, timestamp/author spoofing, identity/date changes, invalid update types/ranges/fields, audit mutation/deletion, orphaned audit creation and non-admin Excel provenance. Existing anonymous read/list, query, role escalation and unique Product ID tests continue to pass. No public access, account-profile exposure, deletion flow or counters were introduced. Optional source/provenance fields are bounded and immutable on edits.
+
+Local browser tests saved a sample correction, retained the original date and audit, flagged an existing ID and a distant approximate location, then imported only two explicitly reviewed sample stoves. Browser-only sample geocoding fixtures were outside the repository and are not deployed. Production data is not used for destructive testing. XLSX content and exported template were inspected and rendered; the final template is read back through the actual application parser.
+
+Dependency refresh and scoped overrides patch the new XLSX reader's UUID dependency and vulnerable modern glob/minimatch ranges in development tooling. Production build and dependency audit pass. Google map policy remains stove-only markers, and the CSP permits same-origin workbook workers without enabling inline scripts or unsafe evaluation.

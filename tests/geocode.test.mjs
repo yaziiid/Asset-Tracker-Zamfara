@@ -58,9 +58,70 @@ test("only validated editor requests reach Google; secret is not returned", asyn
   };
   const response = await makeHandler({ env, verify, fetcher })(request());
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { latitude: 12.16, longitude: 6.66 });
+  const body = await response.json();
+  assert.equal(body.latitude, 12.16);
+  assert.equal(body.longitude, 6.66);
+  assert.equal(body.locationType, "UNKNOWN");
+  assert.ok(!JSON.stringify(body).includes("server-only"));
   assert.equal(calls[0][1].headers.Authorization, "Bearer test-token");
   assert.match(calls[1][0], /key=server-only/);
+});
+test("bulk address checks are admin-only, bounded and preserve quality warnings", async () => {
+  let googleCalls = 0;
+  const fetcher = (role) => async (url) => {
+    if (String(url).includes("firestore.googleapis"))
+      return Response.json({ fields: { role: { stringValue: role } } });
+    googleCalls++;
+    return Response.json({
+      status: "OK",
+      results: [
+        {
+          formatted_address: "Test community",
+          partial_match: true,
+          geometry: {
+            location: { lat: 9, lng: 7 },
+            location_type: "APPROXIMATE",
+          },
+        },
+      ],
+    });
+  };
+  const addresses = ["Test address one", "Test address two"];
+  assert.equal(
+    (
+      await makeHandler({ env, verify, fetcher: fetcher("editor") })(
+        request({ addresses }),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(googleCalls, 0);
+  const response = await makeHandler({
+    env,
+    verify,
+    fetcher: fetcher("admin"),
+  })(request({ addresses }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.results.length, 2);
+  assert.equal(result.results[0].partialMatch, true);
+  assert.equal(result.results[0].locationType, "APPROXIMATE");
+  const invalid = await makeHandler({ env, verify, fetcher: fetcher("admin") })(
+    request({ addresses: Array(6).fill("Test address") }),
+  );
+  assert.equal(invalid.status, 400);
+  assert.equal(googleCalls, 2);
+});
+test("provider failures in a bulk check stay visible per row", async () => {
+  const fetcher = async (url) =>
+    String(url).includes("firestore.googleapis")
+      ? Response.json({ fields: { role: { stringValue: "admin" } } })
+      : Response.json({ status: "ZERO_RESULTS", results: [] });
+  const response = await makeHandler({ env, verify, fetcher })(
+    request({ addresses: ["Missing address one", "Missing address two"] }),
+  );
+  assert.equal(response.status, 200);
+  assert.ok((await response.json()).results.every((r) => r.error));
 });
 test("invalid address never reaches Google", async () => {
   let calls = 0;

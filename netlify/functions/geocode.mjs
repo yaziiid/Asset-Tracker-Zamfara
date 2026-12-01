@@ -68,30 +68,72 @@ export function makeHandler({
       }
       const address =
         typeof data?.address === "string" ? data.address.trim() : "";
-      if (address.length < 5 || address.length > 500)
-        return reply(400, {
-          error: "Enter a full address of 5–500 characters.",
+      const batch = Array.isArray(data?.addresses);
+      if (batch && member.fields?.role?.stringValue !== "admin")
+        return reply(403, {
+          error: "Administrator access is required for bulk address checks.",
         });
-      const url = new URL("https://maps.googleapis.com/maps/api/geocode/json");
-      url.searchParams.set("address", address);
-      url.searchParams.set("key", env.GOOGLE_GEOCODING_API_KEY);
-      url.searchParams.set("region", "ng");
-      const response = await fetcher(url, {
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw new Error("Geocoding provider failed");
-      const result = await response.json();
-      const location = result.results?.[0]?.geometry?.location;
+      const addresses = batch ? data.addresses : [address];
       if (
-        result.status !== "OK" ||
-        !Number.isFinite(location?.lat) ||
-        !Number.isFinite(location?.lng)
+        !addresses.length ||
+        addresses.length > 5 ||
+        addresses.some(
+          (a) => typeof a !== "string" || a.trim().length < 5 || a.length > 500,
+        )
       )
-        return reply(422, {
-          error:
-            "No location found. Check the address or enter coordinates manually.",
+        return reply(400, {
+          error: "Enter up to five full addresses of 5–500 characters each.",
         });
-      return reply(200, { latitude: location.lat, longitude: location.lng });
+      const locate = async (value) => {
+        try {
+          const url = new URL(
+            "https://maps.googleapis.com/maps/api/geocode/json",
+          );
+          url.searchParams.set("address", value.trim());
+          url.searchParams.set("key", env.GOOGLE_GEOCODING_API_KEY);
+          url.searchParams.set("region", "ng");
+          const response = await fetcher(url, {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!response.ok) throw new Error("Provider unavailable");
+          const result = await response.json();
+          const first = result.results?.[0];
+          const location = first?.geometry?.location;
+          if (
+            result.status !== "OK" ||
+            !Number.isFinite(location?.lat) ||
+            Math.abs(location.lat) > 90 ||
+            !Number.isFinite(location?.lng) ||
+            Math.abs(location.lng) > 180
+          )
+            return {
+              error:
+                "No location found. Check the address or supply verified coordinates.",
+            };
+          return {
+            latitude: location.lat,
+            longitude: location.lng,
+            formattedAddress: String(first.formatted_address || "").slice(
+              0,
+              1000,
+            ),
+            locationType: String(
+              first.geometry.location_type || "UNKNOWN",
+            ).slice(0, 40),
+            partialMatch: first.partial_match === true,
+            multipleMatches: result.results.length > 1,
+          };
+        } catch {
+          return {
+            error:
+              "The location service is unavailable. Recheck later or supply verified coordinates.",
+          };
+        }
+      };
+      const results = await Promise.all(addresses.map(locate));
+      return batch
+        ? reply(200, { results })
+        : reply(results[0].error ? 422 : 200, results[0]);
     } catch {
       return reply(502, {
         error:
